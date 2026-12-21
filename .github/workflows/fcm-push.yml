@@ -1,0 +1,55 @@
+name: MON push worker
+
+# Real server push for the MON app: polls the 365Scores feed and sends
+# Firebase Cloud Messaging (HTTP v1) messages to topic subscribers, so every
+# user who installed the app gets goal, kickoff and news notifications.
+#
+# The service-account key lives in the repository secret FCM_SERVICE_ACCOUNT.
+# It is never written into this repo and must never be shipped in the APK.
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mon-push
+  cancel-in-progress: false
+
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install --quiet requests google-auth
+
+      - name: Poll the feed and send push
+        env:
+          FCM_SERVICE_ACCOUNT: ${{ secrets.FCM_SERVICE_ACCOUNT }}
+        run: python scripts/fcm_push_worker.py
+
+      - name: Save worker state
+        run: |
+          git config user.name "mon-push-bot"
+          git config user.email "actions@users.noreply.github.com"
+          if [ ! -f state/push_state.json ]; then
+            echo "no state file written, nothing to commit"
+            exit 0
+          fi
+          git add state/push_state.json
+          if git diff --quiet --cached; then
+            echo "state unchanged"
+          else
+            git commit -m "chore: update push state [skip ci]"
+            git push
+          fi
